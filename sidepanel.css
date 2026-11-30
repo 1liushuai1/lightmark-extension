@@ -251,6 +251,17 @@ button { font: inherit; color: inherit; }
 .icon-btn:hover { background: var(--accent-soft); color: var(--accent); }
 .icon-btn[data-action="delete"]:hover { color: var(--danger); }
 
+/* ===== 拖动排序 ===== */
+.chip[draggable="true"] { cursor: grab; }
+.chip.dragging { opacity: 0.45; }
+.chip.drop-left { box-shadow: inset 3px 0 0 var(--accent); }
+.chip.drop-right { box-shadow: inset -3px 0 0 var(--accent); }
+
+.bm-card[draggable="true"] { cursor: grab; }
+.bm-card.dragging { opacity: 0.45; }
+.bm-card.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.bm-card.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+
 /* ===== 空状态 ===== */
 .empty {
   text-align: center;

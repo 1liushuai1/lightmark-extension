@@ -1,7 +1,8 @@
 // 侧边栏交互逻辑
 // 数据模型（存在 chrome.storage.local）：
-//   folders:   [{ id, name }]
-//   bookmarks: [{ id, title, url, folderId, note, createdAt }]
+//   folders:   [{ id, name }]                     // 数组顺序 = 分类显示顺序
+//   bookmarks: [{ id, title, url, folderId, note, createdAt, sortOrder? }]
+//              sortOrder 用于拖动排序后的手动顺序（没有则按 createdAt）
 
 const INBOX_ID = "inbox"; // 「未分类」文件夹固定 id，不能删除
 const INBOX = { id: INBOX_ID, name: "未分类" };
@@ -14,6 +15,9 @@ const state = {
   keyword: "",           // 搜索关键词
   editingId: null,       // 正在编辑的收藏 id（null = 新增）
 };
+
+// 拖动排序时记录"正在拖谁"
+const dragState = { folderId: null, bookmarkId: null };
 
 // 简写：按 id 取元素
 const $ = (id) => document.getElementById(id);
@@ -120,6 +124,7 @@ function makeFolderChip(folder) {
   const chip = document.createElement("button");
   chip.type = "button";
   chip.className = "chip" + (state.activeFolderId === folder.id ? " active" : "");
+  chip.draggable = true; // 分类可拖动排序
 
   const label = document.createElement("span");
   label.textContent = `${folder.name}${count ? " " + count : ""}`;
@@ -127,6 +132,48 @@ function makeFolderChip(folder) {
 
   chip.addEventListener("click", () => {
     state.activeFolderId = folder.id;
+    render();
+  });
+
+  // —— 拖动排序（分类之间）——
+  chip.addEventListener("dragstart", (e) => {
+    dragState.folderId = folder.id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", folder.id);
+    chip.classList.add("dragging");
+  });
+  chip.addEventListener("dragend", () => {
+    dragState.folderId = null;
+    chip.classList.remove("dragging");
+  });
+  chip.addEventListener("dragover", (e) => {
+    if (!dragState.folderId || dragState.folderId === folder.id) return;
+    e.preventDefault();
+    const rect = chip.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    chip.classList.toggle("drop-left", before);
+    chip.classList.toggle("drop-right", !before);
+  });
+  chip.addEventListener("dragleave", () => {
+    chip.classList.remove("drop-left", "drop-right");
+  });
+  chip.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    chip.classList.remove("drop-left", "drop-right");
+    const draggedId = dragState.folderId;
+    if (!draggedId || draggedId === folder.id) return;
+
+    const rect = chip.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+
+    const from = state.folders.findIndex((f) => f.id === draggedId);
+    if (from < 0) return;
+    const [moved] = state.folders.splice(from, 1);
+    const targetIndex = state.folders.findIndex((f) => f.id === folder.id);
+    state.folders.splice(before ? targetIndex : targetIndex + 1, 0, moved);
+
+    dragState.folderId = null;
+    await saveData();
     render();
   });
 
@@ -146,12 +193,8 @@ function makeFolderChip(folder) {
   return chip;
 }
 
-// 收藏卡片列表
-function renderBookmarks() {
-  const listEl = $("bookmark-list");
-  const emptyEl = $("empty");
-  listEl.textContent = "";
-
+// 计算当前要显示的收藏列表（搜索 / 分类过滤 + 排序）
+function getVisibleBookmarks() {
   const kw = state.keyword.toLowerCase();
   let list = state.bookmarks;
 
@@ -167,8 +210,32 @@ function renderBookmarks() {
     list = list.filter((b) => b.folderId === state.activeFolderId);
   }
 
-  // 最新的放最前
-  list = [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  // 搜索时按收藏时间；其余视图（含「全部」）支持手动排序
+  if (!kw) return [...list].sort(compareByManual);
+  return [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+// 手动排序比较器：有 sortOrder 的按它排；没有的（新收藏）排最前、按时间倒序
+function compareByManual(a, b) {
+  const hasA = typeof a.sortOrder === "number";
+  const hasB = typeof b.sortOrder === "number";
+  if (hasA && hasB) {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return (b.createdAt || 0) - (a.createdAt || 0); // 序号相同按时间兜底
+  }
+  if (hasA) return 1;
+  if (hasB) return -1;
+  return (b.createdAt || 0) - (a.createdAt || 0);
+}
+
+// 收藏卡片列表
+function renderBookmarks() {
+  const listEl = $("bookmark-list");
+  const emptyEl = $("empty");
+  listEl.textContent = "";
+
+  const kw = state.keyword.toLowerCase();
+  const list = getVisibleBookmarks();
 
   if (!list.length) {
     emptyEl.hidden = false;
@@ -181,13 +248,69 @@ function renderBookmarks() {
   }
 
   emptyEl.hidden = true;
-  for (const b of list) listEl.appendChild(makeCard(b));
+
+  // 只要不是在搜索，都允许拖动排序（含「全部」视图）
+  const canReorder = !kw;
+  for (const b of list) listEl.appendChild(makeCard(b, canReorder));
 }
 
-function makeCard(b) {
+function makeCard(b, canReorder) {
   const card = document.createElement("div");
   card.className = "bm-card";
   card.dataset.id = b.id;
+  card.draggable = canReorder; // 可拖动重新排序
+
+  if (canReorder) {
+    // —— 拖动排序（收藏卡片之间）——
+    card.addEventListener("dragstart", (e) => {
+      dragState.bookmarkId = b.id;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", b.id);
+      card.classList.add("dragging");
+    });
+    card.addEventListener("dragend", () => {
+      dragState.bookmarkId = null;
+      card.classList.remove("dragging");
+    });
+    card.addEventListener("dragover", (e) => {
+      if (!dragState.bookmarkId || dragState.bookmarkId === b.id) return;
+      e.preventDefault();
+      const rect = card.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      card.classList.toggle("drop-before", before);
+      card.classList.toggle("drop-after", !before);
+    });
+    card.addEventListener("dragleave", () => {
+      card.classList.remove("drop-before", "drop-after");
+    });
+    card.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      card.classList.remove("drop-before", "drop-after");
+
+      const draggedId = dragState.bookmarkId;
+      if (!draggedId || draggedId === b.id) return;
+
+      const rect = card.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+
+      // 按当前可见顺序重排，再把顺序写入每条收藏的 sortOrder
+      const order = getVisibleBookmarks().map((x) => x.id);
+      const from = order.indexOf(draggedId);
+      if (from < 0) return;
+      order.splice(from, 1);
+      const targetIndex = order.indexOf(b.id);
+      order.splice(before ? targetIndex : targetIndex + 1, 0, draggedId);
+
+      order.forEach((bookmarkId, index) => {
+        const bookmark = state.bookmarks.find((x) => x.id === bookmarkId);
+        if (bookmark) bookmark.sortOrder = index;
+      });
+
+      dragState.bookmarkId = null;
+      await saveData();
+      render();
+    });
+  }
 
   // 网站图标（拿不到就退化成首字母色块）
   card.appendChild(makeFavicon(b));
@@ -200,6 +323,7 @@ function makeCard(b) {
   title.href = b.url;
   title.target = "_blank";
   title.rel = "noopener";
+  title.draggable = false; // 让整张卡片可以拖动，而不是只拖链接
   title.textContent = b.title || b.url;
   info.appendChild(title);
 
@@ -291,13 +415,78 @@ async function startSaveCurrent() {
   });
   if (!tab) return;
 
+  const url = tab.url || "";
+  const title = tab.title || "";
+
+  // 正在某个具体分类下浏览时，尊重用户的选择；
+  // 在「全部」视图下则根据历史收藏自动推荐分类
+  const usingActiveFolder = state.activeFolderId !== "all";
+  const suggested = usingActiveFolder ? null : suggestFolderId(url, title);
+
   openForm({
-    title: tab.title || "",
-    url: tab.url || "",
-    folderId:
-      state.activeFolderId === "all" ? INBOX_ID : state.activeFolderId,
+    title,
+    url,
+    folderId: usingActiveFolder ? state.activeFolderId : suggested || INBOX_ID,
     note: "",
+    hintedFolderId: suggested || null, // 用于在下拉框里标注「（推荐）」
   });
+}
+
+// 根据已有收藏自动推荐分类（纯本地规则，不联网）
+// 1) 同一网站的历史归类  2) 分类名出现在标题/网址中  3) 最近使用的分类
+function suggestFolderId(url, title) {
+  let targetHost = "";
+  try {
+    targetHost = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch (e) {
+    targetHost = "";
+  }
+
+  // 给每个分类累计得分
+  const scores = new Map();
+  const bump = (folderId, weight) => {
+    if (!state.folders.some((f) => f.id === folderId)) return;
+    scores.set(folderId, (scores.get(folderId) || 0) + weight);
+  };
+
+  // 1) 同一网站的旧收藏：完全同域名加 3 分，主/子域名弱相关加 1 分
+  for (const b of state.bookmarks) {
+    if (!b.url) continue;
+    let host = "";
+    try {
+      host = new URL(b.url).hostname.toLowerCase().replace(/^www\./, "");
+    } catch (e) {
+      continue;
+    }
+    if (!targetHost || !host) continue;
+    if (host === targetHost) bump(b.folderId, 3);
+    else if (host.endsWith("." + targetHost) || targetHost.endsWith("." + host))
+      bump(b.folderId, 1);
+  }
+
+  // 2) 分类名本身出现在网页标题或网址里（如分类叫「GitHub」「文档」）
+  const haystack = (title + " " + url).toLowerCase();
+  for (const f of state.folders) {
+    if (f.id === INBOX_ID || f.name.length < 2) continue;
+    if (haystack.includes(f.name.toLowerCase())) bump(f.id, 2);
+  }
+
+  // 取最高分的分类
+  let bestId = null;
+  let bestScore = 0;
+  for (const [folderId, score] of scores) {
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = folderId;
+    }
+  }
+  if (bestId) return bestId;
+
+  // 3) 都没有匹配：沿用最近一次收藏所用的分类
+  const latest = [...state.bookmarks].sort(
+    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+  )[0];
+  return latest ? latest.folderId : null;
 }
 
 // 打开表单（新增或编辑共用）
@@ -306,7 +495,7 @@ function openForm(values) {
   $("f-url").value = values.url || "";
   $("f-note").value = values.note || "";
 
-  fillFolderSelect(values.folderId);
+  fillFolderSelect(values.folderId, values.hintedFolderId);
 
   $("f-save").textContent = state.editingId ? "保存修改" : "保存";
   $("save-form").hidden = false;
@@ -315,13 +504,15 @@ function openForm(values) {
 
 // 填充分类下拉框；选中 selectedId 的分类
 // （新建/删除分类时也会调用它，让已经打开的表单同步更新）
-function fillFolderSelect(selectedId) {
+// hintedId：自动推荐的分类，对应选项会标注「（推荐）」
+function fillFolderSelect(selectedId, hintedId) {
   const select = $("f-folder");
   select.textContent = "";
   for (const folder of state.folders) {
     const option = document.createElement("option");
     option.value = folder.id;
-    option.textContent = folder.name;
+    option.textContent =
+      folder.name + (folder.id === hintedId ? "（推荐）" : "");
     if (folder.id === selectedId) option.selected = true;
     select.appendChild(option);
   }
