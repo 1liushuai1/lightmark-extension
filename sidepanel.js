@@ -306,24 +306,29 @@ function openForm(values) {
   $("f-url").value = values.url || "";
   $("f-note").value = values.note || "";
 
-  // 填充分类下拉框
+  fillFolderSelect(values.folderId);
+
+  $("f-save").textContent = state.editingId ? "保存修改" : "保存";
+  $("save-form").hidden = false;
+  $("f-title").focus();
+}
+
+// 填充分类下拉框；选中 selectedId 的分类
+// （新建/删除分类时也会调用它，让已经打开的表单同步更新）
+function fillFolderSelect(selectedId) {
   const select = $("f-folder");
   select.textContent = "";
   for (const folder of state.folders) {
     const option = document.createElement("option");
     option.value = folder.id;
     option.textContent = folder.name;
-    if (folder.id === values.folderId) option.selected = true;
+    if (folder.id === selectedId) option.selected = true;
     select.appendChild(option);
   }
-  // 传进来的分类不存在（比如文件夹被删了），兜底选「未分类」
+  // 目标分类不存在（比如文件夹被删了），兜底选「未分类」
   if (![...select.options].some((o) => o.selected)) {
     select.value = INBOX_ID;
   }
-
-  $("f-save").textContent = state.editingId ? "保存修改" : "保存";
-  $("save-form").hidden = false;
-  $("f-title").focus();
 }
 
 function closeForm() {
@@ -426,8 +431,13 @@ function addFolder() {
     return;
   }
 
-  state.folders.push({ id: uid(), name: trimmed });
-  saveData().then(render);
+  const folder = { id: uid(), name: trimmed };
+  state.folders.push(folder);
+  saveData().then(() => {
+    // 如果保存表单正开着，刷新下拉框并直接选中刚建好的分类
+    if (!$("save-form").hidden) fillFolderSelect(folder.id);
+    render();
+  });
 }
 
 async function deleteFolder(id) {
@@ -450,6 +460,13 @@ async function deleteFolder(id) {
   if (state.activeFolderId === id) state.activeFolderId = "all";
 
   await saveData();
+  // 表单开着时同步下拉框：原选中项还在就保留，被删了就回到「未分类」
+  if (!$("save-form").hidden) {
+    const selected = $("f-folder").value;
+    fillFolderSelect(
+      state.folders.some((f) => f.id === selected) ? selected : INBOX_ID
+    );
+  }
   render();
 }
 
@@ -521,6 +538,10 @@ async function importData(e) {
     }
 
     await saveData();
+    // 表单开着时同步下拉框（导入可能带来新分类）
+    if (!$("save-form").hidden) {
+      fillFolderSelect($("f-folder").value);
+    }
     render();
     alert(`导入完成，新增 ${added} 条收藏。`);
   } catch (err) {
