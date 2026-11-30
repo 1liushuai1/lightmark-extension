@@ -125,6 +125,7 @@ function makeFolderChip(folder) {
   chip.type = "button";
   chip.className = "chip" + (state.activeFolderId === folder.id ? " active" : "");
   chip.draggable = true; // 分类可拖动排序
+  chip.title = "拖动排序，双击重命名";
 
   const label = document.createElement("span");
   label.textContent = `${folder.name}${count ? " " + count : ""}`;
@@ -134,6 +135,9 @@ function makeFolderChip(folder) {
     state.activeFolderId = folder.id;
     render();
   });
+
+  // 双击重命名分类
+  chip.addEventListener("dblclick", () => renameFolder(folder.id));
 
   // —— 拖动排序（分类之间）——
   chip.addEventListener("dragstart", (e) => {
@@ -627,6 +631,32 @@ function addFolder() {
   saveData().then(() => {
     // 如果保存表单正开着，刷新下拉框并直接选中刚建好的分类
     if (!$("save-form").hidden) fillFolderSelect(folder.id);
+    render();
+  });
+}
+
+// 重命名分类（双击分类标签触发）
+function renameFolder(id) {
+  const folder = state.folders.find((f) => f.id === id);
+  if (!folder) return;
+
+  const name = prompt("重命名分类：", folder.name);
+  if (name === null) return; // 点了取消
+
+  const trimmed = name.trim();
+  if (!trimmed) return; // 空名字不处理
+  if (trimmed === folder.name) return; // 没变化
+
+  // 不允许和别的分类重名
+  if (state.folders.some((f) => f.id !== id && f.name === trimmed)) {
+    alert("这个分类名已存在。");
+    return;
+  }
+
+  folder.name = trimmed;
+  saveData().then(() => {
+    // 保存表单开着时同步下拉框里的分类名
+    if (!$("save-form").hidden) fillFolderSelect($("f-folder").value);
     render();
   });
 }
