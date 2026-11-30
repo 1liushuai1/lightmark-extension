@@ -135,17 +135,17 @@ button { font: inherit; color: inherit; }
 .form-actions .btn-secondary { flex: 0 0 auto; }
 
 /* ===== 分类栏 ===== */
+/* 自动换行：侧边栏窄时分类排成多行，不会被隐藏/截断 */
 .folder-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
   padding: 12px 14px 4px;
-  scrollbar-width: none;
 }
-.folder-bar::-webkit-scrollbar { display: none; }
 
 .chip {
   flex: none;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -161,7 +161,9 @@ button { font: inherit; color: inherit; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chip.active:hover { color: #fff; }
-.chip-x { font-size: 10px; opacity: 0.55; padding: 0 1px; border-radius: 50%; }
+/* 分类名过长时在标签内省略，不撑破布局 */
+.chip > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.chip-x { font-size: 10px; opacity: 0.55; padding: 0 1px; border-radius: 50%; flex: none; }
 .chip-x:hover { opacity: 1; }
 .chip-add { color: var(--muted); font-weight: 600; padding: 4px 9px; }
 
