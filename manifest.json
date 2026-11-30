@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "轻盈收藏",
+  "version": "1.0.0",
+  "description": "侧边栏文件夹式收藏夹：一键收藏当前网页，按分类整理，随时搜索翻找。",
+  "permissions": [
+    "storage",
+    "tabs",
+    "sidePanel",
+    "contextMenus",
+    "favicon"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "打开轻盈收藏"
+  }
+}
